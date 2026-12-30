@@ -64,6 +64,8 @@ class FanImeService : InputMethodService(), KeyboardView.Listener {
     /** 從數字鍵盤按「ABC」切到英文前的語言；離開這個輸入框時換回來 */
     private var langBeforeNumpad: Lang? = null
     private var lastInputType = -1
+    /** 密碼、驗證碼這類輸入框：英文字母直接上字，不組字、不提示也不記錄 */
+    private var directEnglish = false
 
     /** 日文引擎；詞庫在背景載入，載入完成前是 null */
     @Volatile private var japanese: JapaneseEngine? = null
@@ -312,11 +314,21 @@ class FanImeService : InputMethodService(), KeyboardView.Listener {
             selecting = false
             clearComposing()
             associations = emptyList()
-            updateComposing()
+            // 只更新候選字列，不對新的輸入框寫任何東西：寫空字串會讓驗證碼的格子
+            // 以為內容被刪掉，把游標跳回上一格
+            refreshCandidates()
             showMode(Mode.Main)
+        } else if (isComposing() && !fieldEndsWithPreedit()) {
+            // restarting 但已經換了一格，或 App 改掉了內容（例如 6 格的驗證碼打一個字就跳下一格）：
+            // 不清掉的話，下一個字母會變成「前一格的字＋新的字」，超過一格的長度就打不進去
+            currentInputConnection?.finishComposingText()
+            clearComposing()
+            associations = emptyList()
+            refreshCandidates()
         }
         // 網頁裡換到同一頁的另一個輸入框時 restarting 也是 true，所以看輸入框類型有沒有變
         val inputType = info?.inputType ?: 0
+        directEnglish = wantsDirectInput(inputType)
         if (!restarting || inputType != lastInputType) {
             lastInputType = inputType
             langBeforeNumpad?.let { lang = it }
@@ -328,6 +340,26 @@ class FanImeService : InputMethodService(), KeyboardView.Listener {
             }
             if (mode == Mode.Main) showMode(Mode.Main)
         }
+    }
+
+    /** 密碼框，或 App 要求不要提示的文字框（驗證碼常這樣設） */
+    private fun wantsDirectInput(inputType: Int): Boolean {
+        if (inputType and EditorInfo.TYPE_MASK_CLASS != EditorInfo.TYPE_CLASS_TEXT) return false
+        if (inputType and EditorInfo.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0) return true
+        return when (inputType and EditorInfo.TYPE_MASK_VARIATION) {
+            EditorInfo.TYPE_TEXT_VARIATION_PASSWORD,
+            EditorInfo.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+            EditorInfo.TYPE_TEXT_VARIATION_WEB_PASSWORD -> true
+            else -> false
+        }
+    }
+
+    /** 輸入框游標前面是不是正在組的內容；問不到時當作是，維持原狀 */
+    private fun fieldEndsWithPreedit(): Boolean {
+        val en = english
+        val expected = if (en != null && !en.isEmpty) en.current.take(en.cursor) else currentPreedit()
+        val before = currentInputConnection?.getTextBeforeCursor(expected.length, 0) ?: return true
+        return before.toString() == expected
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -377,16 +409,22 @@ class FanImeService : InputMethodService(), KeyboardView.Listener {
         return text
     }
 
-    /** 依引擎狀態更新輸入框裡的組字文字和候選字列 */
-    private fun updateComposing() {
+    /** 目前應該顯示在輸入框裡的組字文字 */
+    private fun currentPreedit(): String {
         val en = english
         val ja = japanese
-        val preedit = when {
+        return when {
             !korean.isEmpty -> korean.preedit()
             ja != null && !ja.isEmpty -> ja.preedit()
             en != null && !en.isEmpty -> en.current
             else -> zh(engine?.preedit().orEmpty())
         }
+    }
+
+    /** 依引擎狀態更新輸入框裡的組字文字和候選字列 */
+    private fun updateComposing() {
+        val en = english
+        val preedit = currentPreedit()
         val ic = currentInputConnection
         if (preedit.isEmpty()) {
             // 組字內容刪光了：先把輸入框裡的組字文字清掉再結束組字。
@@ -582,7 +620,7 @@ class FanImeService : InputMethodService(), KeyboardView.Listener {
         }
         // 英文鍵盤打字母：累積成正在打的字，顯示字詞提示
         val en = english
-        if (!zhuyinMode && mode == Mode.Main && en != null && en.accepts(text)) {
+        if (!zhuyinMode && !directEnglish && mode == Mode.Main && en != null && en.accepts(text)) {
             associations = emptyList()
             en.append(text)
             updateComposing()

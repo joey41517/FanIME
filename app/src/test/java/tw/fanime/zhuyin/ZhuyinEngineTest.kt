@@ -60,6 +60,33 @@ class ZhuyinEngineTest {
         assertEquals("ㄆㄚ", e.pending)
     }
 
+    @Test fun impossibleSyllableSplits() {
+        for (raw in listOf("ㄋㄩㄦ", "ㄋㄩㄦˊ", "ㄋㄩˇㄦˊ", "ㄋㄦ")) {
+            val e = ZhuyinEngine(dict)
+            typeRaw(e, raw)
+            assertEquals(raw, e.preedit())
+            assertEquals("女兒 for $raw", "女兒", e.candidates().first().text)
+        }
+    }
+
+    @Test fun possibleSyllableStaysTogether() {
+        for (raw in listOf("ㄋㄩㄝ", "ㄒㄧㄢ", "ㄓㄨㄤ", "ㄦ")) {
+            val e = ZhuyinEngine(dict)
+            typeRaw(e, raw)
+            assertEquals(raw, e.pending)
+            assertEquals(0, e.syllableCount)
+        }
+    }
+
+    @Test fun backspaceRejoinsSplitSyllable() {
+        val e = ZhuyinEngine(dict)
+        typeRaw(e, "ㄋㄩㄦ")
+        assertTrue(e.backspace())
+        assertEquals("ㄋㄩ", e.pending)
+        e.input("ㄝ")
+        assertEquals("ㄋㄩㄝ", e.pending)
+    }
+
     @Test fun abbreviatedInitialsFindPhrase() {
         val e = ZhuyinEngine(dict)
         typeRaw(e, "ㄏㄏ") // 簡拼：只打聲母

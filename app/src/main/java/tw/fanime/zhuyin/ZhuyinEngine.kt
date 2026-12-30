@@ -6,6 +6,7 @@ import kotlin.math.log10
  * 注音輸入引擎：組字（聲母、介音、韻母、聲調）、整句自動選詞、候選字、聯想詞、自動記錄字詞。
  *
  * - 可以省略聲調：注音放不進目前這個字時，自動斷成下一個字（沒打聲調的字不限聲調）
+ * - 位置放得進去、但組不成一個字時也會斷開，例如「ㄋㄩㄦ」→ ㄋㄩ＋ㄦ（女兒）
  * - 簡拼：只打聲母也行，例如「ㄏㄏ」→ 好好
  * - 打聲調或空白（一聲）也會完成一個字，此時只比對該聲調
  * - 選字不會馬上上字，只會「固定」那一段，候選字列移到下一個還沒固定的字；
@@ -49,7 +50,7 @@ class ZhuyinEngine(private val dict: ZhuyinDictionary) {
     private val selectionStart: Int get() = fixed.maxOfOrNull { it.end } ?: 0
 
     /**
-     * 輸入一個注音符號。目前這個字放不進去時（該位置已經有注音，或順序不對），
+     * 輸入一個注音符號。目前這個字放不進去時（該位置已經有注音、順序不對，或組不成任何字），
      * 前一個字就算打完了，新的注音放到下一個字，不會取代前一個字。
      * 回傳 false 表示引擎不處理（例如沒有注音時按聲調）。
      */
@@ -62,11 +63,11 @@ class ZhuyinEngine(private val dict: ZhuyinDictionary) {
                 initial = symbol
             }
             in MEDIALS -> {
-                if (medial.isNotEmpty() || final.isNotEmpty()) completeSyllable(null)
+                if (medial.isNotEmpty() || final.isNotEmpty() || !fitsPending(symbol)) completeSyllable(null)
                 medial = symbol
             }
             in FINALS -> {
-                if (final.isNotEmpty()) completeSyllable(null)
+                if (final.isNotEmpty() || !fitsPending(symbol)) completeSyllable(null)
                 final = symbol
             }
             in TONES -> {
@@ -77,6 +78,9 @@ class ZhuyinEngine(private val dict: ZhuyinDictionary) {
         }
         return true
     }
+
+    /** [symbol] 接在目前的注音後面，還能不能是同一個字（還沒有注音時一定可以） */
+    private fun fitsPending(symbol: String) = pending.isEmpty() || dict.canBeOneSyllable(pending + symbol)
 
     /** 空白鍵：有正在組的注音時當作一聲。回傳 false 表示沒有正在組的注音 */
     fun space(): Boolean {
@@ -118,6 +122,10 @@ class ZhuyinEngine(private val dict: ZhuyinDictionary) {
             final.isNotEmpty() -> final = ""
             medial.isNotEmpty() -> medial = ""
             initial.isNotEmpty() -> initial = ""
+        }
+        // 剛才自動斷開的字接回來繼續組：「ㄋㄩㄦ」刪掉 ㄦ 再打 ㄝ，要變成 ㄋㄩㄝ
+        if (pending.isEmpty() && syllables.size > selectionStart && syllables.last().tone == null) {
+            reopen(syllables.removeAt(syllables.lastIndex).base)
         }
         return true
     }

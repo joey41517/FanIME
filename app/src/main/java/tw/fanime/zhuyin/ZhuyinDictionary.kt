@@ -17,6 +17,8 @@ class ZhuyinDictionary private constructor(
     /** 依文字排序的所有詞（不重複），用來找聯想詞 */
     private val sortedTexts: Array<String>,
     private val textFreq: HashMap<String, Int>,
+    /** 詞庫裡所有單字注音（不含聲調）的開頭，例如「ㄋㄩㄝ」→ ㄋ、ㄋㄩ、ㄋㄩㄝ */
+    private val basePrefixes: Set<String>,
     maxLength: Int,
 ) {
     /**
@@ -32,6 +34,9 @@ class ZhuyinDictionary private constructor(
     // 使用者記錄的詞：數量少，直接存在記憶體，查詢時排在內建詞庫前面
     private val userItems = ArrayList<Item>()
     private val userTexts = LinkedHashSet<String>()
+
+    /** 這串注音能不能是同一個字的開頭（或完整的字）。例如「ㄋㄩ」可以，「ㄋㄩㄦ」不行 */
+    fun canBeOneSyllable(base: String) = base in basePrefixes
 
     /** 記錄使用者的詞（例如長按候選字）。已經記過的詞不重複加入 */
     fun addUserPhrase(text: String, syllables: List<Syllable>) {
@@ -146,6 +151,7 @@ class ZhuyinDictionary private constructor(
             val byAbbr = HashMap<String, ArrayList<Item>>(100_000)
             val seen = HashSet<String>(200_000) // 「文字|完整讀音」，避免重複
             val textFreq = HashMap<String, Int>(200_000)
+            val allBases = HashSet<String>()
             var maxLen = 1
 
             fun add(text: String, freq: Int, reading: String) {
@@ -153,6 +159,7 @@ class ZhuyinDictionary private constructor(
                 val syls = reading.split(' ')
                 val bases = Array(syls.size) { syls[it].trimEnd(*TONE_MARKS) }
                 val tones = Array<String?>(syls.size) { i -> syls[i].lastOrNull()?.takeIf { it in TONE_MARKS }?.toString() ?: "" }
+                allBases.addAll(bases)
                 val item = Item(text, freq, bases, tones)
                 byBase.getOrPut(bases.joinToString(" ")) { ArrayList(2) }.add(item)
                 byAbbr.getOrPut(abbrKey(bases.asList())) { ArrayList(4) }.add(item)
@@ -170,7 +177,9 @@ class ZhuyinDictionary private constructor(
                     for ((k, v) in m) out[k] = v.sortedByDescending { it.freq }.toTypedArray()
                 }
             val sortedTexts = textFreq.keys.toTypedArray().also { it.sort() }
-            return ZhuyinDictionary(freeze(byBase), freeze(byAbbr), sortedTexts, textFreq, maxLen)
+            val prefixes = HashSet<String>()
+            for (b in allBases) for (n in 1..b.length) prefixes += b.substring(0, n)
+            return ZhuyinDictionary(freeze(byBase), freeze(byAbbr), sortedTexts, textFreq, prefixes, maxLen)
         }
 
         private fun lowerBound(sorted: Array<String>, key: String): Int {
